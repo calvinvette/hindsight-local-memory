@@ -79,3 +79,11 @@ blog-post*
 
 # Embedded Postgres data of this checkout (tests, system tests, dev API)
 .local-db/
+# hindsight-local-memory
+.pytest_cache/
+.ruff_cache/
+.hindsight/
+*.db
+*.sqlite
+*.sqlite3
+sync-bundle*.jsonl
