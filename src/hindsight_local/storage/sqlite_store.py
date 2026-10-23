@@ -16,7 +16,7 @@ from hindsight_local.models import (
     asdict,
     utc_now_iso,
 )
-from hindsight_local.paths import resolve_memory_location
+from hindsight_local.paths import create_private_file, resolve_memory_location
 from hindsight_local.sync.events import MemoryEvent
 
 CAPTURE_SCHEMA_VERSION = "hindsight.capture.v1"
@@ -53,9 +53,10 @@ def _check_object_id(name: str, value: Any) -> str:
 class SQLiteMemoryStore:
     def __init__(self, db_path: str | Path | None = None):
         self.db_path = resolve_memory_location(db_path=db_path).db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def connect(self) -> sqlite3.Connection:
+        create_private_file(self.db_path)
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
@@ -226,6 +227,10 @@ class SQLiteMemoryStore:
             if owner is not None:
                 raise ValueError(
                     f"document belongs to capture '{owner['capture_id']}'; delete the capture instead"
+                )
+            if conn.execute("SELECT 1 FROM chat_turns WHERE doc_id = ?", (doc_id,)).fetchone():
+                raise ValueError(
+                    "document is an imported chat turn; delete its conversation instead"
                 )
             removed = self._scrub(conn, [], [doc_id])
             self._record_forget(conn, doc_id, "document", reason)
@@ -798,6 +803,38 @@ CREATE TABLE IF NOT EXISTS context_captures (
   content TEXT,
   metadata_json TEXT NOT NULL,
   doc_id TEXT REFERENCES documents(doc_id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_conversations (
+  conversation_id TEXT PRIMARY KEY,
+  label TEXT,
+  adapter TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_turns (
+  request_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  turn_index INTEGER NOT NULL,
+  occurred_at INTEGER,
+  content_hash TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  truncated INTEGER NOT NULL DEFAULT 0,
+  imported_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS chat_turns_conversation ON chat_turns(conversation_id);
+
+CREATE TABLE IF NOT EXISTS chat_imports (
+  import_id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL,
+  adapter TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  imported_at TEXT NOT NULL,
+  new_count INTEGER NOT NULL,
+  unchanged_count INTEGER NOT NULL,
+  revised_count INTEGER NOT NULL,
+  missing_count INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sync_events (

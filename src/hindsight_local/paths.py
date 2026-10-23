@@ -60,6 +60,25 @@ def resolve_memory_location(
     )
 
 
+def db_permission_report(db_path: Path) -> dict[str, object] | None:
+    """Describe whether an existing DB file is private to its owner; None if unavailable."""
+    if os.name == "nt":
+        return None
+    try:
+        mode = db_path.stat().st_mode & 0o777
+    except FileNotFoundError:
+        return None
+    return {"mode": format(mode, "04o"), "private": mode & 0o077 == 0}
+
+
+def create_private_file(path: Path) -> None:
+    """Create an empty file readable only by its owner if it does not already exist."""
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        pass
+
+
 def _normalize_scope(value: str) -> str:
     scope = value.strip().lower()
     if scope not in _VALID_SCOPES:

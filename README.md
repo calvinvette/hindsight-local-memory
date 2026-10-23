@@ -637,8 +637,10 @@ being buffered.
 The supported methods are `memory.capabilities`, `memory.config`,
 `memory.search`, `memory.remember`, `memory.relate`, `memory.graph_query`,
 `memory.capture_editor_state`, `memory.capture_debugger_state`,
-`memory.list_captures`, `memory.get_capture`, `memory.delete_capture`, and
-`memory.delete_document`. Search, list, and get results are truncated per item
+`memory.list_captures`, `memory.get_capture`, `memory.delete_capture`,
+`memory.delete_document`, `memory.import_chat_export`,
+`memory.list_chat_conversations`, and `memory.delete_chat_conversation`.
+Search, list, and get results are truncated per item
 (2000 characters by default, adjustable with `max_chars`) and flag
 `text_truncated` or `content_truncated`. Deleting a capture or document removes
 its chunks, search-index rows, embeddings, graph edges, and the content copies
@@ -654,6 +656,29 @@ The bridge is a non-MCP local process interface, not a policy bypass. It still
 requires authorization to launch the HLM executable and access its configured
 local database. Follow the environment's approved extension/process and data
 handling policies.
+
+New database files are created readable only by their owner (`0600`) inside
+`0700` directories; existing files are never modified, and `memory.config`
+reports a `db_permissions` summary so a client can warn about a shared database.
+
+### Importing VS Code chat exports
+
+`agent-mem import-chat --file <export.json>` (or the `memory.import_chat_export`
+bridge method) ingests a file written by VS Code's **Chat: Export Chat...**
+command. It is user-initiated and reads only that file, which must be inside the
+system temp directory or a directory listed in `HINDSIGHT_IMPORT_DIRS`
+(`os.pathsep`-separated).
+
+Turns are keyed by their `requestId`, so re-importing a longer export of the
+same conversation adds only new turns. Each run reports `new`, `unchanged`,
+`revised` (content changed, for example an in-progress final turn), and `missing`
+(stored turns absent from this export, which are reported and never deleted).
+Use `--dry-run` (or `dry_run` with `preview_chars`) to preview without writing.
+Common secret patterns are redacted by default (`--no-redact` disables this);
+this is defense in depth, not a guarantee. Reasoning blocks are excluded unless
+`--include-thinking` is set, and tool calls are recorded as short summaries
+(`--no-tool-calls` omits them). Imported conversations can be removed with
+`memory.delete_chat_conversation`.
 
 ### Environment Variables
 

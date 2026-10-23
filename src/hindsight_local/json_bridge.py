@@ -6,13 +6,18 @@ import sys
 from typing import Any, BinaryIO
 
 from hindsight_local import __version__
+from hindsight_local.chat_import import (
+    delete_chat_conversation,
+    import_chat_export_file,
+    list_chat_conversations,
+)
 from hindsight_local.models import (
     DebugStackFrame,
     DebuggerStateCapture,
     EditorSelectionRange,
     EditorStateCapture,
 )
-from hindsight_local.paths import resolve_memory_location
+from hindsight_local.paths import db_permission_report, resolve_memory_location
 from hindsight_local.storage.sqlite_store import (
     MAX_MEMORY_TEXT_CHARS,
     MAX_RESULT_CHARS,
@@ -37,7 +42,11 @@ METHODS = (
     "memory.get_capture",
     "memory.delete_capture",
     "memory.delete_document",
+    "memory.import_chat_export",
+    "memory.list_chat_conversations",
+    "memory.delete_chat_conversation",
 )
+IMPORT_BOOL_OPTIONS = ("dry_run", "include_thinking", "include_tool_calls", "redact")
 
 
 def handle_request(request: Any) -> dict[str, Any]:
@@ -83,6 +92,7 @@ def handle_request(request: Any) -> dict[str, Any]:
                 "memory_scope": location.memory_scope,
                 "db_path": str(location.db_path),
                 "project_root": str(location.project_root) if location.project_root else None,
+                "db_permissions": db_permission_report(location.db_path),
             }
         elif method == "memory.search":
             _require_fields(
@@ -157,6 +167,45 @@ def handle_request(request: Any) -> dict[str, Any]:
             store = SQLiteMemoryStore(location.db_path)
             store.init()
             result = store.delete_document(params["doc_id"], reason=params.get("reason"))
+        elif method == "memory.import_chat_export":
+            _require_fields(
+                params,
+                {
+                    "path",
+                    "conversation_id",
+                    "label",
+                    "preview_chars",
+                    "max_turn_chars",
+                    *IMPORT_BOOL_OPTIONS,
+                    *LOCATION_FIELDS,
+                },
+                {"path"},
+            )
+            options = {key: params[key] for key in params if key not in LOCATION_FIELDS | {"path"}}
+            for key in IMPORT_BOOL_OPTIONS:
+                if key in options and type(options[key]) is not bool:
+                    raise ValueError(f"{key} must be a boolean")
+            if not isinstance(params["path"], str):
+                raise ValueError("path must be a string")
+            result = import_chat_export_file(
+                SQLiteMemoryStore(location.db_path), params["path"], **options
+            )
+        elif method == "memory.list_chat_conversations":
+            _require_fields(params, {"limit", *LOCATION_FIELDS}, set())
+            result = {
+                "conversations": list_chat_conversations(
+                    SQLiteMemoryStore(location.db_path), params.get("limit", 50)
+                )
+            }
+        elif method == "memory.delete_chat_conversation":
+            _require_fields(
+                params, {"conversation_id", "reason", *LOCATION_FIELDS}, {"conversation_id"}
+            )
+            result = delete_chat_conversation(
+                SQLiteMemoryStore(location.db_path),
+                params["conversation_id"],
+                reason=params.get("reason"),
+            )
         elif method == "memory.graph_query":
             _require_fields(
                 params,
