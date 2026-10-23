@@ -75,6 +75,41 @@ def test_capture_list_get_delete_scrubs_derived_data(tmp_path) -> None:
     assert call(db, "memory.graph_query", seed_id="entity-1")["result"]["edges"] == []
 
 
+def test_search_returns_provenance_and_natural_mode_survives_fts_syntax(tmp_path) -> None:
+    db = str(tmp_path / "p.db")
+    call(
+        db,
+        "memory.remember",
+        text="The foo-bar service uses SQLite",
+        source_uri="note:a",
+        title="T",
+    )
+
+    raw = call(db, "memory.search", query='foo-bar "unbalanced')
+    assert "error" in raw
+
+    hit = call(db, "memory.search", query='foo-bar "unbalanced', query_mode="natural")["result"][
+        "hits"
+    ][0]
+    assert (hit["source_uri"], hit["title"]) == ("note:a", "T")
+    assert hit["created_at"] and hit["chunk_index"] == 0
+    assert (
+        "query_mode" in call(db, "memory.search", query="x", query_mode="bogus")["error"]["message"]
+    )
+    assert (
+        "searchable"
+        in call(db, "memory.search", query="!!!", query_mode="natural")["error"]["message"]
+    )
+
+
+def test_redact_method_previews_secret_removal() -> None:
+    secret = "ghp_" + "a1B2c3D4e5" * 4
+    out = handle_request(
+        {"id": 1, "method": "memory.redact", "params": {"text": f"key {secret} ok"}}
+    )["result"]
+    assert secret not in out["text"] and out["redactions"] == 1
+
+
 def test_remember_and_relate_validate_input(tmp_path) -> None:
     db = str(tmp_path / "v.db")
     too_long = call(db, "memory.remember", text="x" * 100_001)

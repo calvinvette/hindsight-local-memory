@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Iterable
@@ -42,6 +43,14 @@ def _check_max_chars(max_chars: Any) -> int | None:
     if type(max_chars) is not int or not 1 <= max_chars <= MAX_RESULT_CHARS:
         raise ValueError(f"max_chars must be an integer between 1 and {MAX_RESULT_CHARS}")
     return max_chars
+
+
+def natural_fts_query(text: str, max_terms: int = 32) -> str:
+    """Turn free text into a safe FTS5 query: quoted word tokens joined with OR."""
+    terms = re.findall(r"\w+", text)[:max_terms]
+    if not terms:
+        raise ValueError("query has no searchable terms")
+    return " OR ".join(f'"{term}"' for term in terms)
 
 
 def _check_object_id(name: str, value: Any) -> str:
@@ -135,9 +144,11 @@ class SQLiteMemoryStore:
         with self.connect() as conn:
             rows = conn.execute(
                 """
-                SELECT c.chunk_id, c.doc_id, c.text, bm25(chunks_fts) AS score
+                SELECT c.chunk_id, c.doc_id, c.chunk_index, c.text, bm25(chunks_fts) AS score,
+                       d.source_uri, d.title, d.created_at
                 FROM chunks_fts
                 JOIN chunks c ON c.chunk_id = chunks_fts.chunk_id
+                JOIN documents d ON d.doc_id = c.doc_id
                 WHERE chunks_fts MATCH ?
                 ORDER BY score
                 LIMIT ?

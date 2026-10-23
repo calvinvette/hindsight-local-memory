@@ -18,10 +18,12 @@ from hindsight_local.models import (
     EditorStateCapture,
 )
 from hindsight_local.paths import db_permission_report, resolve_memory_location
+from hindsight_local.redaction import redact_secrets
 from hindsight_local.storage.sqlite_store import (
     MAX_MEMORY_TEXT_CHARS,
     MAX_RESULT_CHARS,
     SQLiteMemoryStore,
+    natural_fts_query,
     validate_memory_input,
 )
 
@@ -33,6 +35,7 @@ METHODS = (
     "memory.capabilities",
     "memory.config",
     "memory.search",
+    "memory.redact",
     "memory.remember",
     "memory.relate",
     "memory.graph_query",
@@ -97,7 +100,7 @@ def handle_request(request: Any) -> dict[str, Any]:
         elif method == "memory.search":
             _require_fields(
                 params,
-                {"query", "limit", "max_chars", *LOCATION_FIELDS},
+                {"query", "limit", "max_chars", "query_mode", *LOCATION_FIELDS},
                 {"query"},
             )
             store = SQLiteMemoryStore(location.db_path)
@@ -107,13 +110,27 @@ def handle_request(request: Any) -> dict[str, Any]:
                 raise ValueError("limit must be an integer between 1 and 100")
             if not isinstance(params["query"], str) or not params["query"]:
                 raise ValueError("query must be a non-empty string")
+            query_mode = params.get("query_mode", "fts")
+            if query_mode not in {"fts", "natural"}:
+                raise ValueError("query_mode must be 'fts' or 'natural'")
+            query = (
+                natural_fts_query(params["query"]) if query_mode == "natural" else params["query"]
+            )
             result = {
                 "hits": store.search_chunks_fts(
-                    params["query"],
+                    query,
                     limit=limit,
                     max_chars=params.get("max_chars", DEFAULT_RESULT_CHARS),
                 )
             }
+        elif method == "memory.redact":
+            _require_fields(params, {"text"}, {"text"})
+            if not isinstance(params["text"], str) or len(params["text"]) > MAX_MEMORY_TEXT_CHARS:
+                raise ValueError(
+                    f"text must be a string of at most {MAX_MEMORY_TEXT_CHARS} characters"
+                )
+            redacted, count = redact_secrets(params["text"])
+            result = {"text": redacted, "redactions": count}
         elif method == "memory.remember":
             _require_fields(params, {"text", "source_uri", "title", *LOCATION_FIELDS}, {"text"})
             source_uri = params.get("source_uri", "bridge:text")
