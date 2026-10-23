@@ -80,6 +80,8 @@ blog-post*
 # Embedded Postgres data of this checkout (tests, system tests, dev API)
 .local-db/
 # hindsight-local-memory
+.env.*
+!.env.example
 .pytest_cache/
 .ruff_cache/
 .hindsight/
@@ -87,3 +89,9 @@ blog-post*
 *.sqlite
 *.sqlite3
 sync-bundle*.jsonl
+docs/chat-example.json
+
+# VS Code extension
+extension/node_modules/
+extension/out/
+*.vsix

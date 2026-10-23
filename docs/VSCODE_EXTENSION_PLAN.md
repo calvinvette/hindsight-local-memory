@@ -120,11 +120,12 @@ covers exports the user saved elsewhere.
 - The bridge reads only files inside the system temp directory or an
   administrator-configured `HINDSIGHT_IMPORT_DIRS` list; the extension host, not
   the Webview, supplies the path. Large exports are passed by path, not inline.
-- **To verify in the Phase 0 spike:** whether the command accepts a destination
-  argument. If it does not, it shows a save dialog, and the extension can only
-  point the user at the temp directory and read whichever file they choose
-  (copying it into the temp directory if needed). Do not poll the filesystem
-  for "the newest JSON file".
+- **Verified (VS Code 1.143):** `workbench.action.chat.export` accepts a `Uri`
+  argument and writes the export there without a dialog. It returns nothing and
+  targets the last focused chat, so the extension judges success by whether the
+  file appeared and never polls the filesystem. If a future release ignores the
+  argument, "Import chat export file..." stages a user-chosen file by copying it
+  into a private temp directory.
 
 **Tier 3: Direct reading of Copilot's on-disk history (opt-in, unsupported).**
 
@@ -556,11 +557,27 @@ Suggested commands:
 Debug snapshot and capture commands must explain exactly which fields are
 included and allow the user to preview or cancel.
 
+## Implementation status
+
+Implemented in `extension/` (TypeScript; `npm test` runs 32 tests, including a
+real-bridge integration test that is skipped when `.venv/bin/agent-mem` is absent):
+
+| Phase | Status |
+|-------|--------|
+| 0 API spike | Done for the export command and Language Model Tools; debug events not yet exercised |
+| 1 Shell and bridge | Done: supervised bridge client, status command, scope display, database permission warning |
+| 2 Search tool | Done: `hlm_memory_search` (read-only, natural query mode, provenance, untrusted-data framing) |
+| 3 Capture and consent | Done for selection capture, typed notes, `hlm_memory_remember`, Tier 2 export import, list and delete; finer per-category switches arrive with Phase 4 |
+| 4 Snapshots | Not started |
+| 5 Memory Explorer | Not started |
+| 6 Hardening | Not started |
+| 7 Tier 3 readers | Deferred; settings reserved |
+
+`hlm.transport` currently supports only `local-json` (the bridge). An MCP
+transport is not implemented, and the extension never falls back to MCP silently.
+
 ## 10. Implementation plan
 
-- Verify whether **Chat: Export Chat...** accepts a destination argument, what
-  it returns, and how it behaves when cancelled; confirm the export shape against
-  the current VS Code release.
 ### Phase 0 — API and privacy spike
 
 - Verify supported VS Code engine/API versions for Language Model Tools,
@@ -574,6 +591,8 @@ included and allow the user to preview or cancel.
   must not depend on undocumented APIs, webview scraping, or on-disk history.
 - Threat-model prompt injection, secret capture, Webview scripting, database
   path selection, and subprocess invocation.
+- Verify whether **Chat: Export Chat...** accepts a destination argument
+  (done; see Tier 2).
 
 **Exit:** runnable extension-host spike registers one read-only HLM search
 tool; verified limitations and privacy behavior are recorded.
@@ -596,12 +615,12 @@ confirm its selected local database without writing content.
 - Register `hlm_memory_search` as a Language Model Tool.
 - Add strict schemas, clear descriptions, configurable top-k/mode, confirmation
   policy, result citations, and redacted/size-bounded responses.
-- Add explicit `#hlm_memory_search` reference and guidance in the 
-- Add the Tier 2 export-and-import commands over `memory.import_chat_export`:
-  dry-run preview, consent, a redaction summary, and an imported-conversation
-  list with delete.tool
+- Add explicit `#hlm_memory_search` reference and guidance in the tool
   description; verify natural tool selection without promising it on every
   turn.
+- Add the Tier 2 export-and-import commands over `memory.import_chat_export`:
+  dry-run preview, consent, a redaction summary, and an imported-conversation
+  list with delete.
 - Add tests for FTS success, empty results, FTS syntax/input errors, truncation,
   graph backend absent, timeout, and cancellation.
 
@@ -723,10 +742,11 @@ clear "unsupported format" state when VS Code or Copilot changes its storage.
 
 1. With only HLM installed locally, the user can configure the extension and
    invoke a read-only memory search in Copilot agent mode.
-2. Search results can include configura(Tier 1) or user-initiated via export
-   import (Tier 2); category defaults and consent controls are test-covered.
-   Tier 3 on-disk history reading is off by default, separately opt-in per
-   source, described as transcript scraping, and (until Phase 7) has no effectavailable.
+2. Search results include provenance (source, title, saved date) and are
+   delimited as untrusted data. Prompt/response capture is either explicit
+   (Tier 1) or user-initiated via export import (Tier 2). Tier 3 on-disk
+   history reading is off by default, separately opt-in per source, described
+   as transcript scraping, and (until Phase 7) has no effect.
 3. The extension never claims to observe all Copilot prompts/responses or
    arbitrary tool executions through the Language Model Tool API.
 4. Prompt/response capture is explicit or uses a documented future API;

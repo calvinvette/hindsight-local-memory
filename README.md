@@ -680,6 +680,25 @@ this is defense in depth, not a guarantee. Reasoning blocks are excluded unless
 (`--no-tool-calls` omits them). Imported conversations can be removed with
 `memory.delete_chat_conversation`.
 
+### VS Code extension
+
+The `extension/` directory holds a TypeScript VS Code extension that talks to
+HLM only through the local JSON bridge, so it works where MCP is disabled or
+gated by policy. It provides read-only `hlm_memory_search` and confirmed
+`hlm_memory_remember` Language Model Tools, commands to save a selection or
+note, and an export-and-import flow for Copilot chats (dry-run preview, consent,
+redaction). Capture and chat import are off by default.
+
+```bash
+cd extension
+npm install
+npm test                 # build + unit tests (+ real-bridge test if .venv exists)
+npx vsce package         # produces a .vsix
+```
+
+See [docs/VSCODE_EXTENSION_PLAN.md](docs/VSCODE_EXTENSION_PLAN.md) for design,
+settings, and phase status.
+
 ### Environment Variables
 
 The CLI and library honor the `HINDSIGHT_DB` environment variable as a convenience for locating the SQLite file. Precedence for the database path is:
