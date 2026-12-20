@@ -129,6 +129,21 @@
         "category": "HLM"
       },
       {
+        "command": "hlm.captureEditorContext",
+        "title": "Capture Current Editor Context",
+        "category": "HLM"
+      },
+      {
+        "command": "hlm.captureWorkspace",
+        "title": "Capture Workspace Snapshot",
+        "category": "HLM"
+      },
+      {
+        "command": "hlm.captureDebugSnapshot",
+        "title": "Capture Debug Snapshot",
+        "category": "HLM"
+      },
+      {
         "command": "hlm.captureText",
         "title": "Capture Text to Memory",
         "category": "HLM"
@@ -210,6 +225,21 @@
           "type": "boolean",
           "default": false,
           "description": "Master switch for writing anything to memory (saved notes, selections, imported chats). Off by default."
+        },
+        "hlm.capture.editor.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Allow explicit editor metadata and selected-text captures. Still requires the master capture switch and confirmation."
+        },
+        "hlm.capture.workspace.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow workspace metadata snapshots. No file contents, settings values, environment values, or credentials are captured."
+        },
+        "hlm.capture.debugger.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow debugger lifecycle metadata snapshots. Variable values, expressions, source excerpts, and debug-console text are never captured."
         },
         "hlm.search.topK": {
           "type": "integer",

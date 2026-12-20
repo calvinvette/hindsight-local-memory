@@ -53,6 +53,34 @@ def test_json_bridge_debug_capture_is_typed(tmp_path) -> None:
     assert capture["metadata"]["stack_frames"][0]["line"] == 10
 
 
+def test_json_bridge_workspace_capture_is_allowlisted(tmp_path) -> None:
+    result = handle_request(
+        {
+            "id": "workspace",
+            "method": "memory.capture_workspace_state",
+            "params": {
+                "db_path": str(tmp_path / "bridge-workspace.db"),
+                "workspace_id": "workspace-1",
+                "trusted": True,
+                "folders": [{"name": "app", "uri": "file:///workspace/app"}],
+                "language_ids": ["python", "json"],
+                "workspace_file": "file:///workspace/app.code-workspace",
+            },
+        }
+    )
+
+    capture = result["result"]["capture"]
+    assert capture["capture_type"] == "workspace"
+    assert capture["content"] is None
+    assert capture["metadata"] == {
+        "folders": [{"name": "app", "uri": "file:///workspace/app"}],
+        "language_ids": ["python", "json"],
+        "trusted": True,
+        "workspace_file": "file:///workspace/app.code-workspace",
+        "workspace_id": "workspace-1",
+    }
+
+
 def test_json_bridge_rejects_unexpected_or_malformed_requests() -> None:
     unexpected = handle_request(
         {

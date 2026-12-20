@@ -41,6 +41,9 @@ export function policyInput(): PolicyInput {
     captureEnabled: c.get<boolean>('capture.enabled', false),
     chatImportEnabled: c.get<boolean>('chatImport.enabled', false),
     workspaceTrusted: vscode.workspace.isTrusted,
+    editorCaptureEnabled: c.get<boolean>('capture.editor.enabled', true),
+    workspaceCaptureEnabled: c.get<boolean>('capture.workspace.enabled', false),
+    debuggerCaptureEnabled: c.get<boolean>('capture.debugger.enabled', false),
   };
 }
 

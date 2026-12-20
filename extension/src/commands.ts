@@ -14,13 +14,13 @@ import {
   scopeInput,
 } from './config';
 import { isExcludedPath } from './exclusions';
-import { checkWrite } from './policy';
+import { checkCaptureCategory, checkWrite } from './policy';
 import { resolveTargets, resolveWriteTarget, type Target } from './scope';
 import type { BridgeCaller, MemoryService } from './service';
 
 export type LiveBridge = BridgeCaller & { connect(): Promise<Capabilities> };
 
-interface Context {
+export interface Context {
   bridge: LiveBridge;
   service: MemoryService;
   log: (message: string) => void;
@@ -44,8 +44,22 @@ function writeAllowed(): boolean {
   return gate.ok;
 }
 
+function categoryAllowed(category: 'editor' | 'workspace' | 'debugger'): boolean {
+  const gate = checkCaptureCategory(policyInput(), category);
+  if (!gate.ok) {
+    void vscode.window.showWarningMessage(`HLM: ${gate.reason}`);
+  }
+  return gate.ok;
+}
+
 function readTarget(): Target[] {
   return resolveTargets(memoryScopeChoice(), scopeInput());
+}
+
+function workspaceId(): string {
+  const folders = vscode.workspace.workspaceFolders?.map((folder) => folder.uri.toString()).join('|') ?? '';
+  const workspaceFile = vscode.workspace.workspaceFile?.toString() ?? '';
+  return `workspace-${createHash('sha256').update(`${workspaceFile}|${folders}`).digest('hex').slice(0, 16)}`;
 }
 
 function summaryDetail(summary: ImportSummary): string {
@@ -103,7 +117,7 @@ async function showStatus(ctx: Context): Promise<void> {
   }
   const policy = policyInput();
   lines.push(
-    `Capture: ${policy.captureEnabled ? 'on' : 'off'} | Chat import: ${policy.chatImportEnabled ? 'on' : 'off'} | Workspace trusted: ${policy.workspaceTrusted}`,
+    `Capture: ${policy.captureEnabled ? 'on' : 'off'} | Editor: ${policy.editorCaptureEnabled ? 'on' : 'off'} | Workspace: ${policy.workspaceCaptureEnabled ? 'on' : 'off'} | Debugger: ${policy.debuggerCaptureEnabled ? 'on' : 'off'} | Chat import: ${policy.chatImportEnabled ? 'on' : 'off'} | Workspace trusted: ${policy.workspaceTrusted}`,
     `Policy-disabled features: ${policy.disabledFeatures.join(', ') || 'none'}`,
   );
   ctx.log(lines.join('\n'));
@@ -136,7 +150,7 @@ async function search(ctx: Context): Promise<void> {
 }
 
 async function saveSelection(ctx: Context): Promise<void> {
-  if (!writeAllowed()) {
+  if (!categoryAllowed('editor')) {
     return;
   }
   const editor = vscode.window.activeTextEditor;
@@ -153,7 +167,7 @@ async function saveSelection(ctx: Context): Promise<void> {
     void vscode.window.showWarningMessage('HLM: this file matches an excluded path and was not captured.');
     return;
   }
-  const raw = editor.document.getText(editor.selection);
+  const raw = editor.document.getText(editor.selection).slice(0, 100_000);
   const redacted = await ctx.service.redact(raw);
   const detail = `${redacted.text.length} characters from ${vscode.workspace.asRelativePath(uri)}${redacted.redactions ? `; ${redacted.redactions} secret-like value(s) redacted` : ''}.\n\n${redacted.text.slice(0, 500)}`;
   const choice = await vscode.window.showWarningMessage('Save this selection to HLM memory?', { modal: true, detail }, 'Save');
@@ -169,19 +183,188 @@ async function saveSelection(ctx: Context): Promise<void> {
     end_character: sel.end.character,
   };
   const captureId = `editor-${createHash('sha256').update(`${uri.toString()}|${JSON.stringify(range)}|${redacted.text}`).digest('hex').slice(0, 32)}`;
-  const projectRoot = scopeInput().projectRoot ?? '';
   const result = await ctx.bridge.call<{ capture: { capture_id: string } }>('memory.capture_editor_state', {
     capture_id: captureId,
     captured_at: new Date().toISOString(),
     language_id: editor.document.languageId,
     document_uri: uri.toString().slice(0, 4096),
-    workspace_id: `workspace-${createHash('sha256').update(projectRoot).digest('hex').slice(0, 16)}`,
+    workspace_id: workspaceId(),
     selection_range: range,
     selected_text: redacted.text,
     ...target.params,
   });
   void vscode.window.showInformationMessage(`HLM: saved to ${target.scope} memory (${result.capture.capture_id}).`);
 }
+
+  async function captureEditorContext(ctx: Context): Promise<void> {
+    if (!categoryAllowed('editor')) {
+      return;
+    }
+    if (!ctx.bridge.hasMethod('memory.capture_editor_state')) {
+      void vscode.window.showWarningMessage('HLM: the installed bridge does not support editor snapshots.');
+      return;
+    }
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      void vscode.window.showInformationMessage('HLM: open an editor before capturing context.');
+      return;
+    }
+    const uri = editor.document.uri;
+    if (uri.scheme !== 'file') {
+      void vscode.window.showInformationMessage('HLM: only saved local files can be captured.');
+      return;
+    }
+    if (isExcludedPath(uri.fsPath, excludedPaths())) {
+      void vscode.window.showWarningMessage('HLM: this file matches an excluded path and was not captured.');
+      return;
+    }
+    const selection = editor.selection;
+    const selectedText = selection.isEmpty ? undefined : await ctx.service.redact(editor.document.getText(selection).slice(0, 100_000));
+    const range = {
+      start_line: selection.start.line,
+      start_character: selection.start.character,
+      end_line: selection.end.line,
+      end_character: selection.end.character,
+    };
+    const detail = [
+      `File: ${vscode.workspace.asRelativePath(uri)}`,
+      `Language: ${editor.document.languageId}`,
+      `Selection: ${selection.isEmpty ? 'none' : `${selectedText?.text.length ?? 0} characters after redaction`}`,
+      'No other file contents will be captured.',
+    ].join('\n');
+    const choice = await vscode.window.showWarningMessage('Capture this editor context?', { modal: true, detail }, 'Capture');
+    if (choice !== 'Capture') {
+      return;
+    }
+    const target = resolveWriteTarget(memoryScopeChoice(), scopeInput());
+    const captureId = `editor-${createHash('sha256').update(`${uri.toString()}|${JSON.stringify(range)}|${selectedText?.text ?? ''}`).digest('hex').slice(0, 32)}`;
+    const result = await ctx.bridge.call<{ capture: { capture_id: string } }>('memory.capture_editor_state', {
+      capture_id: captureId,
+      captured_at: new Date().toISOString(),
+      language_id: editor.document.languageId,
+      document_uri: uri.toString().slice(0, 4096),
+      workspace_id: workspaceId(),
+      selection_range: range,
+      selected_text: selectedText?.text,
+      ...target.params,
+    });
+    void vscode.window.showInformationMessage(`HLM: captured editor context in ${target.scope} memory (${result.capture.capture_id}).`);
+  }
+
+  async function captureWorkspace(ctx: Context): Promise<void> {
+    if (!categoryAllowed('workspace')) {
+      return;
+    }
+    if (!ctx.bridge.hasMethod('memory.capture_workspace_state')) {
+      void vscode.window.showWarningMessage('HLM: the installed bridge does not support workspace snapshots.');
+      return;
+    }
+    const folders = (vscode.workspace.workspaceFolders ?? []).map((folder) => ({
+      name: folder.name.slice(0, 500),
+      uri: folder.uri.toString().slice(0, 4096),
+    }));
+    const languageIds = [...new Set(vscode.window.visibleTextEditors.map((editor) => editor.document.languageId))].slice(0, 100);
+    const workspaceFile = vscode.workspace.workspaceFile?.toString().slice(0, 4096);
+    const detail = [
+      `${folders.length} workspace folder(s)`,
+      `Languages: ${languageIds.join(', ') || 'none'}`,
+      `Workspace trust: ${vscode.workspace.isTrusted ? 'trusted' : 'untrusted'}`,
+      'No file contents, settings values, environment values, or credentials will be captured.',
+    ].join('\n');
+    const choice = await vscode.window.showWarningMessage('Capture this workspace metadata?', { modal: true, detail }, 'Capture');
+    if (choice !== 'Capture') {
+      return;
+    }
+    const target = resolveWriteTarget(memoryScopeChoice(), scopeInput());
+    const captureId = `workspace-${createHash('sha256').update(`${workspaceId()}|${JSON.stringify(folders)}|${JSON.stringify(languageIds)}|${workspaceFile ?? ''}`).digest('hex').slice(0, 32)}`;
+    const result = await ctx.bridge.call<{ capture: { capture_id: string } }>('memory.capture_workspace_state', {
+      capture_id: captureId,
+      captured_at: new Date().toISOString(),
+      workspace_id: workspaceId(),
+      trusted: vscode.workspace.isTrusted,
+      folders,
+      workspace_file: workspaceFile,
+      language_ids: languageIds,
+      ...target.params,
+    });
+    void vscode.window.showInformationMessage(`HLM: captured workspace metadata in ${target.scope} memory (${result.capture.capture_id}).`);
+  }
+
+  type DebugCaptureState = 'started' | 'continued' | 'stopped' | 'terminated' | 'exception' | 'unknown';
+
+  async function debugFrames(session: vscode.DebugSession): Promise<Array<{ name: string; source_uri?: string; line?: number; column?: number }>> {
+    try {
+      // The adapter's stackTrace request returns locations only; never request scopes or evaluate expressions.
+      const response = await session.customRequest('stackTrace', { threadId: 1, startFrame: 0, levels: 100 });
+      const frames = (response as { body?: { stackFrames?: Array<{ name?: string; line?: number; column?: number; source?: { path?: string; name?: string } }> } }).body?.stackFrames ?? [];
+      return frames.slice(0, 100).flatMap((frame) => {
+        if (!frame.name) {
+          return [];
+        }
+        return [{
+          name: frame.name.slice(0, 500),
+          ...(frame.source?.path ? { source_uri: vscode.Uri.file(frame.source.path).toString().slice(0, 4096) } : {}),
+          ...(typeof frame.line === 'number' && frame.line > 0 ? { line: frame.line - 1 } : {}),
+          ...(typeof frame.column === 'number' && frame.column > 0 ? { column: frame.column - 1 } : {}),
+        }];
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  export async function captureDebuggerLifecycle(
+    ctx: Context,
+    state: DebugCaptureState,
+    session: vscode.DebugSession,
+    reason?: string,
+    notify = false,
+  ): Promise<void> {
+    if (!checkCaptureCategory(policyInput(), 'debugger').ok || !ctx.bridge.hasMethod('memory.capture_debugger_state')) {
+      return;
+    }
+    const stackFrames = await debugFrames(session);
+    const target = resolveWriteTarget(memoryScopeChoice(), scopeInput());
+    const capturedAt = new Date().toISOString();
+    const captureId = `debugger-${createHash('sha256').update(`${session.id}|${state}|${reason ?? ''}|${JSON.stringify(stackFrames)}`).digest('hex').slice(0, 32)}`;
+    const result = await ctx.bridge.call<{ capture: { capture_id: string } }>('memory.capture_debugger_state', {
+      capture_id: captureId,
+      captured_at: capturedAt,
+      debug_type: session.type.slice(0, 200),
+      state,
+      session_name: session.name.slice(0, 500),
+      reason: reason?.slice(0, 1000),
+      workspace_id: workspaceId(),
+      session_id: session.id.slice(0, 200),
+      stack_frames: stackFrames,
+      ...target.params,
+    });
+    if (notify) {
+      void vscode.window.showInformationMessage(`HLM: captured debugger metadata in ${target.scope} memory (${result.capture.capture_id}).`);
+    }
+  }
+
+  async function captureDebugSnapshot(ctx: Context): Promise<void> {
+    if (!categoryAllowed('debugger')) {
+      return;
+    }
+    const session = vscode.debug.activeDebugSession;
+    if (!session) {
+      void vscode.window.showInformationMessage('HLM: no active debug session.');
+      return;
+    }
+    const choice = await vscode.window.showWarningMessage(
+      'Capture this debug snapshot?',
+      {
+        modal: true,
+        detail: `Session: ${session.name}\nType: ${session.type}\nOnly session metadata and bounded stack-frame locations are included. Variable values, expressions, source excerpts, and debug-console text are never captured.`,
+      },
+      'Capture',
+    );
+    if (choice === 'Capture') {
+      await captureDebuggerLifecycle(ctx, 'stopped', session, 'manual snapshot', true);
+    }
+  }
 
 async function captureText(ctx: Context): Promise<void> {
   if (!writeAllowed()) {
@@ -284,6 +467,9 @@ export function registerCommands(ctx: Context): vscode.Disposable[] {
     register('hlm.showStatus', () => showStatus(ctx)),
     register('hlm.search', () => search(ctx)),
     register('hlm.saveSelection', () => saveSelection(ctx)),
+    register('hlm.captureEditorContext', () => captureEditorContext(ctx)),
+    register('hlm.captureWorkspace', () => captureWorkspace(ctx)),
+    register('hlm.captureDebugSnapshot', () => captureDebugSnapshot(ctx)),
     register('hlm.captureText', () => captureText(ctx)),
     register('hlm.exportAndImportChat', () => runImport(ctx, () => exportAndImportChat(importDeps(ctx)))),
     register('hlm.importChatFile', async () => {

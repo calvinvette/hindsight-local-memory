@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkChatHistory, checkChatImport, checkWrite, type PolicyInput } from '../src/policy';
+import { checkCaptureCategory, checkChatHistory, checkChatImport, checkWrite, type PolicyInput } from '../src/policy';
 import { NoProjectError, resolveTargets, resolveWriteTarget } from '../src/scope';
 import { BEGIN_MARKER, END_MARKER, formatSearchResults, mergeHits, sanitizeStoredText, type ScopedHit } from '../src/format';
 import { isExcludedPath } from '../src/exclusions';
 
-const base: PolicyInput = { disabledFeatures: [], captureEnabled: true, chatImportEnabled: true, workspaceTrusted: true };
+const base: PolicyInput = {
+  disabledFeatures: [],
+  captureEnabled: true,
+  chatImportEnabled: true,
+  workspaceTrusted: true,
+  editorCaptureEnabled: true,
+  workspaceCaptureEnabled: true,
+  debuggerCaptureEnabled: true,
+};
 
 test('policy: writes need capture on, trust, and no disabled feature', () => {
   assert.equal(checkWrite(base).ok, true);
@@ -20,6 +28,13 @@ test('policy: chat import needs its own opt-in and respects disabled features', 
   assert.equal(checkChatImport({ ...base, chatImportEnabled: false }).ok, false);
   assert.equal(checkChatImport({ ...base, disabledFeatures: ['chatImport'] }).ok, false);
   assert.equal(checkChatImport({ ...base, captureEnabled: false }).ok, false);
+});
+
+test('policy: snapshot categories are independently gated', () => {
+  assert.equal(checkCaptureCategory(base, 'editor').ok, true);
+  assert.equal(checkCaptureCategory({ ...base, workspaceCaptureEnabled: false }, 'workspace').ok, false);
+  assert.equal(checkCaptureCategory({ ...base, debuggerCaptureEnabled: false }, 'debugger').ok, false);
+  assert.equal(checkCaptureCategory({ ...base, disabledFeatures: ['debugger'] }, 'debugger').ok, false);
 });
 
 test('policy: on-disk chat history is always blocked for now', () => {

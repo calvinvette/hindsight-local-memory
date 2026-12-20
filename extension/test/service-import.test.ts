@@ -50,7 +50,15 @@ test('service: remember redacts first and sends only the redacted text', async (
 function importDeps(over: Partial<ImportDeps> & { bridge: BridgeCaller }) {
   const removed: string[] = [];
   const deps: ImportDeps = {
-    policy: () => ({ disabledFeatures: [], captureEnabled: true, chatImportEnabled: true, workspaceTrusted: true }),
+    policy: () => ({
+      disabledFeatures: [],
+      captureEnabled: true,
+      chatImportEnabled: true,
+      workspaceTrusted: true,
+      editorCaptureEnabled: true,
+      workspaceCaptureEnabled: true,
+      debuggerCaptureEnabled: true,
+    }),
     target: () => ({ scope: 'project', params: { memory_scope: 'project', project_root: '/p' } }),
     options: () => ({ includeReasoning: false, includeToolCalls: true, redact: true, previewBeforeImport: true }),
     makeTempDir: async () => '/tmp/hlm-test',
@@ -76,7 +84,15 @@ test('chat import: blocked by policy before touching the filesystem or bridge', 
   let exported = false;
   const { deps } = importDeps({
     bridge,
-    policy: () => ({ disabledFeatures: ['chatImport'], captureEnabled: true, chatImportEnabled: true, workspaceTrusted: true }),
+    policy: () => ({
+      disabledFeatures: ['chatImport'],
+      captureEnabled: true,
+      chatImportEnabled: true,
+      workspaceTrusted: true,
+      editorCaptureEnabled: true,
+      workspaceCaptureEnabled: true,
+      debuggerCaptureEnabled: true,
+    }),
     exportChat: async () => {
       exported = true;
     },

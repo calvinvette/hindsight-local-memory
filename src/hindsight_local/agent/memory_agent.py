@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
-from hindsight_local.models import DebuggerStateCapture, EditorStateCapture
+from hindsight_local.graph.falkordb_projection import FalkorDBProjection, FalkorProjectionConfig
+from hindsight_local.models import DebuggerStateCapture, EditorStateCapture, WorkspaceStateCapture
 from hindsight_local.storage.sqlite_store import SQLiteMemoryStore
 from hindsight_local.storage.vector_store import SQLiteVecAdapter
-from hindsight_local.graph.falkordb_projection import FalkorDBProjection, FalkorProjectionConfig
 from hindsight_local.sync.bundles import export_sync_bundle, import_sync_bundle
 
 
@@ -85,6 +85,9 @@ class HindsightMemoryAgent:
 
     def capture_editor_state(self, capture: EditorStateCapture) -> dict[str, Any]:
         return self.store.capture_editor_state(capture)
+
+    def capture_workspace_state(self, capture: WorkspaceStateCapture) -> dict[str, Any]:
+        return self.store.capture_workspace_state(capture)
 
     def capture_debugger_state(self, capture: DebuggerStateCapture) -> dict[str, Any]:
         return self.store.capture_debugger_state(capture)

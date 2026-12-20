@@ -12,10 +12,12 @@ from hindsight_local.chat_import import (
     list_chat_conversations,
 )
 from hindsight_local.models import (
-    DebugStackFrame,
     DebuggerStateCapture,
+    DebugStackFrame,
     EditorSelectionRange,
     EditorStateCapture,
+    WorkspaceFolderSnapshot,
+    WorkspaceStateCapture,
 )
 from hindsight_local.paths import db_permission_report, resolve_memory_location
 from hindsight_local.redaction import redact_secrets
@@ -40,6 +42,7 @@ METHODS = (
     "memory.relate",
     "memory.graph_query",
     "memory.capture_editor_state",
+    "memory.capture_workspace_state",
     "memory.capture_debugger_state",
     "memory.list_captures",
     "memory.get_capture",
@@ -339,6 +342,49 @@ def handle_request(request: Any) -> dict[str, Any]:
             store.init()
             result = {
                 "capture": store.capture_debugger_state(DebuggerStateCapture(**debugger_fields))
+            }
+        elif method == "memory.capture_workspace_state":
+            _require_fields(
+                params,
+                {
+                    "capture_id",
+                    "captured_at",
+                    "workspace_id",
+                    "trusted",
+                    "folders",
+                    "workspace_file",
+                    "language_ids",
+                    "db_path",
+                    "memory_scope",
+                    "project_root",
+                },
+                {"workspace_id", "trusted"},
+            )
+            folders = params.get("folders", [])
+            if not isinstance(folders, list):
+                raise ValueError("folders must be an array")
+            workspace_fields: dict[str, Any] = {
+                key: params[key]
+                for key in (
+                    "capture_id",
+                    "captured_at",
+                    "workspace_id",
+                    "trusted",
+                    "workspace_file",
+                    "language_ids",
+                )
+                if key in params
+            }
+            workspace_fields["folders"] = []
+            for folder in folders:
+                if not isinstance(folder, dict):
+                    raise ValueError("each workspace folder must be an object")
+                _require_fields(folder, {"name", "uri"}, {"name", "uri"})
+                workspace_fields["folders"].append(WorkspaceFolderSnapshot(**folder))
+            store = SQLiteMemoryStore(location.db_path)
+            store.init()
+            result = {
+                "capture": store.capture_workspace_state(WorkspaceStateCapture(**workspace_fields))
             }
         else:
             raise ValueError(f"unknown method '{method}'")

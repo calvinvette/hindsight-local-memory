@@ -56,6 +56,7 @@ def test_tools_list_exposes_graph_and_typed_capture_tools() -> None:
     assert tools["memory_graph_query"]["annotations"]["readOnlyHint"] is True
     assert "selection_range" in tools["memory_capture_editor_state"]["inputSchema"]["properties"]
     assert "stack_frames" in tools["memory_capture_debugger_state"]["inputSchema"]["properties"]
+    assert "folders" in tools["memory_capture_workspace_state"]["inputSchema"]["properties"]
     assert "Do not include variable values" in tools["memory_capture_debugger_state"]["description"]
 
 
@@ -111,3 +112,19 @@ def test_mcp_debugger_capture_rejects_unknown_fields(tmp_path) -> None:
     )
     assert "error" in result
     assert "unexpected arguments" in result["error"]
+
+
+def test_mcp_workspace_capture_is_typed(tmp_path) -> None:
+    result = _call_tool(
+        "memory_capture_workspace_state",
+        {
+            "workspace_id": "workspace-1",
+            "trusted": False,
+            "folders": [{"name": "app", "uri": "file:///workspace/app"}],
+            "language_ids": ["typescript"],
+            "db_path": str(tmp_path / "workspace.db"),
+        },
+    )
+
+    assert result["capture"]["capture_type"] == "workspace"
+    assert result["capture"]["metadata"]["trusted"] is False

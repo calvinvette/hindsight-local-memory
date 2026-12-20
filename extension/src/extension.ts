@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { BridgeClient } from './bridge/client';
-import { registerCommands, type LiveBridge } from './commands';
+import { captureDebuggerLifecycle, registerCommands, type LiveBridge } from './commands';
 import { executablePath, policyInput, serviceConfig } from './config';
 import { MemoryService } from './service';
 import { registerTools } from './tools';
@@ -28,6 +28,7 @@ export function activate(context: vscode.ExtensionContext): void {
     connect: () => bridge!.connect(),
   };
   const service = new MemoryService(live, serviceConfig);
+  const commandContext = { bridge: live, service, log };
 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
   status.command = 'hlm.showStatus';
@@ -52,8 +53,19 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(refreshStatus),
-    ...registerCommands({ bridge: live, service, log }),
+    ...registerCommands(commandContext),
     ...registerTools(service, log),
+    vscode.debug.onDidStartDebugSession((session) => {
+      void captureDebuggerLifecycle(commandContext, 'started', session);
+    }),
+    vscode.debug.onDidTerminateDebugSession((session) => {
+      void captureDebuggerLifecycle(commandContext, 'terminated', session);
+    }),
+    vscode.debug.onDidChangeActiveDebugSession((session) => {
+      if (session) {
+        void captureDebuggerLifecycle(commandContext, 'continued', session);
+      }
+    }),
     { dispose: () => bridge?.dispose() },
   );
   log('activated');

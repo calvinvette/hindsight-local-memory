@@ -6,10 +6,12 @@ from typing import Any
 
 from hindsight_local.agent.memory_agent import HindsightMemoryAgent
 from hindsight_local.models import (
-    DebugStackFrame,
     DebuggerStateCapture,
+    DebugStackFrame,
     EditorSelectionRange,
     EditorStateCapture,
+    WorkspaceFolderSnapshot,
+    WorkspaceStateCapture,
 )
 from hindsight_local.paths import MemoryLocation, resolve_memory_location
 from hindsight_local.storage.sqlite_store import SQLiteMemoryStore, validate_memory_input
@@ -266,6 +268,47 @@ def _tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "memory_capture_workspace_state",
+            "description": (
+                "Persist explicitly approved VS Code workspace metadata. This contains only "
+                "workspace identity, folders, trust state, and allowlisted language metadata; "
+                "it never includes files, settings values, or environment variables."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "capture_id": {"type": "string", "maxLength": 200},
+                    "workspace_id": {"type": "string", "minLength": 1, "maxLength": 200},
+                    "trusted": {"type": "boolean"},
+                    "folders": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "minLength": 1, "maxLength": 500},
+                                "uri": {"type": "string", "minLength": 1, "maxLength": 4096},
+                            },
+                            "required": ["name", "uri"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "workspace_file": {"type": "string", "maxLength": 4096},
+                    "language_ids": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {"type": "string", "maxLength": 200},
+                    },
+                    "captured_at": {"type": "string", "maxLength": 100},
+                    "memory_scope": {"type": "string", "enum": ["project", "global"]},
+                    "project_root": {"type": "string"},
+                    "db_path": {"type": "string"},
+                },
+                "required": ["workspace_id", "trusted"],
+                "additionalProperties": False,
+            },
+        },
+        {
             "name": "memory_relate",
             "description": "Create a graph relation edge in the selected memory scope.",
             "inputSchema": {
@@ -486,6 +529,41 @@ def _call_tool(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         store = SQLiteMemoryStore(db_path_str)
         store.init()
         result = store.capture_debugger_state(debugger_capture)
+        return _tool_text_result({"db_path": db_path_str, "capture": result})
+
+    if name == "memory_capture_workspace_state":
+        allowed_fields = {
+            "capture_id",
+            "workspace_id",
+            "trusted",
+            "folders",
+            "workspace_file",
+            "language_ids",
+            "captured_at",
+            "memory_scope",
+            "project_root",
+            "db_path",
+        }
+        _validate_tool_arguments(arguments, allowed_fields, {"workspace_id", "trusted"})
+        capture_fields = {
+            key: arguments[key]
+            for key in (
+                "capture_id",
+                "captured_at",
+                "workspace_id",
+                "trusted",
+                "workspace_file",
+                "language_ids",
+            )
+            if key in arguments
+        }
+        capture_fields["folders"] = [
+            WorkspaceFolderSnapshot(**folder) for folder in arguments.get("folders", [])
+        ]
+        workspace_capture = WorkspaceStateCapture(**capture_fields)
+        store = SQLiteMemoryStore(db_path_str)
+        store.init()
+        result = store.capture_workspace_state(workspace_capture)
         return _tool_text_result({"db_path": db_path_str, "capture": result})
 
     if name == "memory_relate":

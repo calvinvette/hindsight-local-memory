@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -78,6 +78,23 @@ class EditorStateCapture:
     session_id: str | None = None
     selection_range: EditorSelectionRange | None = None
     selected_text: str | None = None
+    capture_id: str = field(default_factory=lambda: f"cap_{uuid4().hex}")
+    captured_at: str = field(default_factory=utc_now_iso)
+
+
+@dataclass(frozen=True)
+class WorkspaceFolderSnapshot:
+    name: str
+    uri: str
+
+
+@dataclass(frozen=True)
+class WorkspaceStateCapture:
+    workspace_id: str
+    trusted: bool
+    folders: list[WorkspaceFolderSnapshot] = field(default_factory=list)
+    workspace_file: str | None = None
+    language_ids: list[str] = field(default_factory=list)
     capture_id: str = field(default_factory=lambda: f"cap_{uuid4().hex}")
     captured_at: str = field(default_factory=utc_now_iso)
 

@@ -48,7 +48,15 @@ test('real bridge: remember, search, redact, and import a chat export', { skip: 
     writeFileSync(file, JSON.stringify(exportFixture));
     const deps: ImportDeps = {
       bridge,
-      policy: () => ({ disabledFeatures: [], captureEnabled: true, chatImportEnabled: true, workspaceTrusted: true }),
+      policy: () => ({
+        disabledFeatures: [],
+        captureEnabled: true,
+        chatImportEnabled: true,
+        workspaceTrusted: true,
+        editorCaptureEnabled: true,
+        workspaceCaptureEnabled: true,
+        debuggerCaptureEnabled: true,
+      }),
       target: () => ({ scope: 'project', params: { db_path: db } }),
       options: () => ({ includeReasoning: false, includeToolCalls: true, redact: true, previewBeforeImport: true }),
       makeTempDir: async () => dir,

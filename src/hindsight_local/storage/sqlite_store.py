@@ -14,6 +14,7 @@ from hindsight_local.models import (
     Document,
     EditorStateCapture,
     GraphEdge,
+    WorkspaceStateCapture,
     asdict,
     utc_now_iso,
 )
@@ -23,7 +24,7 @@ from hindsight_local.sync.events import MemoryEvent
 CAPTURE_SCHEMA_VERSION = "hindsight.capture.v1"
 MAX_MEMORY_TEXT_CHARS = 100_000
 MAX_RESULT_CHARS = 100_000
-CAPTURE_TYPES = {"editor", "debugger"}
+CAPTURE_TYPES = {"editor", "workspace", "debugger"}
 
 
 def validate_memory_input(text: Any, source_uri: Any, title: Any) -> None:
@@ -82,6 +83,33 @@ class SQLiteMemoryStore:
                     "ALTER TABLE context_captures ADD COLUMN schema_version "
                     "TEXT NOT NULL DEFAULT 'hindsight.capture.v1'"
                 )
+            table_sql = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'context_captures'"
+            ).fetchone()["sql"]
+            if table_sql and "'workspace'" not in table_sql:
+                conn.execute(
+                    """
+                    CREATE TABLE context_captures_v2 (
+                      capture_id TEXT PRIMARY KEY,
+                      capture_type TEXT NOT NULL CHECK (capture_type IN ('editor', 'workspace', 'debugger')),
+                      schema_version TEXT NOT NULL DEFAULT 'hindsight.capture.v1',
+                      captured_at TEXT NOT NULL,
+                      content TEXT,
+                      metadata_json TEXT NOT NULL,
+                      doc_id TEXT REFERENCES documents(doc_id) ON DELETE SET NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    INSERT INTO context_captures_v2
+                      (capture_id, capture_type, schema_version, captured_at, content, metadata_json, doc_id)
+                    SELECT capture_id, capture_type, schema_version, captured_at, content, metadata_json, doc_id
+                    FROM context_captures
+                    """
+                )
+                conn.execute("DROP TABLE context_captures")
+                conn.execute("ALTER TABLE context_captures_v2 RENAME TO context_captures")
 
     def ingest_text(
         self, text: str, source_uri: str = "local:text", title: str | None = None
@@ -170,7 +198,7 @@ class SQLiteMemoryStore:
         max_chars: int | None = 2000,
     ) -> list[dict[str, Any]]:
         if capture_type is not None and capture_type not in CAPTURE_TYPES:
-            raise ValueError("capture_type must be 'editor' or 'debugger'")
+            raise ValueError("capture_type must be 'editor', 'workspace', or 'debugger'")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("limit must be an integer between 1 and 100")
         max_chars = _check_max_chars(max_chars)
@@ -327,6 +355,22 @@ class SQLiteMemoryStore:
             metadata=metadata,
         )
 
+    def capture_workspace_state(self, capture: WorkspaceStateCapture) -> dict[str, Any]:
+        metadata = {
+            "workspace_id": capture.workspace_id,
+            "trusted": capture.trusted,
+            "folders": [asdict(folder) for folder in capture.folders],
+            "workspace_file": capture.workspace_file,
+            "language_ids": capture.language_ids,
+        }
+        return self._store_context_capture(
+            capture_id=capture.capture_id,
+            capture_type="workspace",
+            captured_at=capture.captured_at,
+            content=None,
+            metadata=metadata,
+        )
+
     def capture_debugger_state(self, capture: DebuggerStateCapture) -> dict[str, Any]:
         metadata = {
             "debug_type": capture.debug_type,
@@ -353,8 +397,8 @@ class SQLiteMemoryStore:
         content: str | None,
         metadata: dict[str, Any],
     ) -> dict[str, Any]:
-        if capture_type not in {"editor", "debugger"}:
-            raise ValueError("capture_type must be 'editor' or 'debugger'")
+        if capture_type not in {"editor", "workspace", "debugger"}:
+            raise ValueError("capture_type must be 'editor', 'workspace', or 'debugger'")
         if not isinstance(capture_id, str) or not capture_id or len(capture_id) > 200:
             raise ValueError("capture_id must contain 1 to 200 characters")
         if not isinstance(captured_at, str) or not captured_at or len(captured_at) > 100:
@@ -387,6 +431,36 @@ class SQLiteMemoryStore:
                     and selection["end_character"] < selection["start_character"]
                 ):
                     raise ValueError("selection_range end must not precede its start")
+        if capture_type == "workspace":
+            workspace_id = metadata.get("workspace_id")
+            if not isinstance(workspace_id, str) or not 1 <= len(workspace_id) <= 200:
+                raise ValueError("workspace_id must contain 1 to 200 characters")
+            if type(metadata.get("trusted")) is not bool:
+                raise ValueError("trusted must be a boolean")
+            folders = metadata.get("folders", [])
+            if not isinstance(folders, list) or len(folders) > 100:
+                raise ValueError("folders must contain at most 100 entries")
+            for folder in folders:
+                if (
+                    not isinstance(folder, dict)
+                    or set(folder) != {"name", "uri"}
+                    or not isinstance(folder["name"], str)
+                    or not 1 <= len(folder["name"]) <= 500
+                    or not isinstance(folder["uri"], str)
+                    or not 1 <= len(folder["uri"]) <= 4096
+                ):
+                    raise ValueError("each workspace folder must contain a valid name and uri")
+            for key, maximum in (("workspace_file", 4096),):
+                value = metadata.get(key)
+                if value is not None and (not isinstance(value, str) or len(value) > maximum):
+                    raise ValueError(f"{key} must be a string of at most {maximum} characters")
+            language_ids = metadata.get("language_ids", [])
+            if (
+                not isinstance(language_ids, list)
+                or len(language_ids) > 100
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 200 for value in language_ids)
+            ):
+                raise ValueError("language_ids must contain at most 100 valid strings")
         if capture_type == "debugger":
             if not isinstance(metadata.get("debug_type"), str) or not metadata["debug_type"]:
                 raise ValueError("debug_type is required")
@@ -808,7 +882,7 @@ CREATE TABLE IF NOT EXISTS graph_edges (
 
 CREATE TABLE IF NOT EXISTS context_captures (
   capture_id TEXT PRIMARY KEY,
-  capture_type TEXT NOT NULL CHECK (capture_type IN ('editor', 'debugger')),
+  capture_type TEXT NOT NULL CHECK (capture_type IN ('editor', 'workspace', 'debugger')),
   schema_version TEXT NOT NULL DEFAULT 'hindsight.capture.v1',
   captured_at TEXT NOT NULL,
   content TEXT,

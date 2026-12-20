@@ -2,10 +2,12 @@ import sqlite3
 
 from hindsight_local.agent.memory_agent import HindsightMemoryAgent
 from hindsight_local.models import (
-    DebugStackFrame,
     DebuggerStateCapture,
+    DebugStackFrame,
     EditorSelectionRange,
     EditorStateCapture,
+    WorkspaceFolderSnapshot,
+    WorkspaceStateCapture,
 )
 from hindsight_local.storage.sqlite_store import SQLiteMemoryStore
 
@@ -167,3 +169,41 @@ def test_init_adds_capture_schema_version_to_older_capture_table(tmp_path):
     )
 
     assert capture["schema_version"] == "hindsight.capture.v1"
+
+
+def test_init_migrates_editor_debugger_capture_constraint_for_workspace(tmp_path):
+    database = tmp_path / "old-capture-check.db"
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            """
+            CREATE TABLE context_captures (
+              capture_id TEXT PRIMARY KEY,
+              capture_type TEXT NOT NULL CHECK (capture_type IN ('editor', 'debugger')),
+              captured_at TEXT NOT NULL,
+              content TEXT,
+              metadata_json TEXT NOT NULL,
+              doc_id TEXT
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO context_captures
+              (capture_id, capture_type, captured_at, content, metadata_json, doc_id)
+            VALUES ('existing-editor', 'editor', '2025-01-01T00:00:00+00:00', NULL, '{}', NULL)
+            """
+        )
+
+    store = SQLiteMemoryStore(database)
+    store.init()
+    capture = store.capture_workspace_state(
+        WorkspaceStateCapture(
+            capture_id="migrated-workspace",
+            workspace_id="workspace-1",
+            trusted=True,
+            folders=[WorkspaceFolderSnapshot(name="repo", uri="file:///workspace/repo")],
+        )
+    )
+
+    assert capture["capture_type"] == "workspace"
+    assert store.get_capture("existing-editor")["capture_type"] == "editor"

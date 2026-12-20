@@ -1,10 +1,14 @@
-export type Feature = 'capture' | 'chatImport' | 'chatHistory' | 'write';
+export type CaptureCategory = 'editor' | 'workspace' | 'debugger';
+export type Feature = 'capture' | 'chatImport' | 'chatHistory' | 'write' | CaptureCategory;
 
 export interface PolicyInput {
   disabledFeatures: readonly string[];
   captureEnabled: boolean;
   chatImportEnabled: boolean;
   workspaceTrusted: boolean;
+  editorCaptureEnabled: boolean;
+  workspaceCaptureEnabled: boolean;
+  debuggerCaptureEnabled: boolean;
 }
 
 export type Decision = { ok: true } | { ok: false; reason: string };
@@ -42,6 +46,25 @@ export function checkChatImport(input: PolicyInput): Decision {
   }
   if (!input.chatImportEnabled) {
     return { ok: false, reason: 'Chat import is off. Turn on "hlm.chatImport.enabled" to import chats.' };
+  }
+  return ok;
+}
+
+export function checkCaptureCategory(input: PolicyInput, category: CaptureCategory): Decision {
+  const write = checkWrite(input);
+  if (!write.ok) {
+    return write;
+  }
+  if (disabled(input, category)) {
+    return { ok: false, reason: `${category} capture is disabled by policy (hlm.policy.disabledFeatures).` };
+  }
+  const enabled = {
+    editor: input.editorCaptureEnabled,
+    workspace: input.workspaceCaptureEnabled,
+    debugger: input.debuggerCaptureEnabled,
+  }[category];
+  if (!enabled) {
+    return { ok: false, reason: `${category} capture is off. Enable its HLM capture setting first.` };
   }
   return ok;
 }

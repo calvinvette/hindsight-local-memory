@@ -326,7 +326,8 @@ extension can use one of these adapters:
    extension must disable features whose methods are absent rather than
    failing at call time. Methods: `memory.config`, `memory.search`,
    `memory.remember`, `memory.relate`, `memory.graph_query`,
-   `memory.capture_editor_state`, `memory.capture_debugger_state`,
+   `memory.capture_editor_state`, `memory.capture_workspace_state`,
+   `memory.capture_debugger_state`,
    `memory.list_captures`, `memory.get_capture`, `memory.delete_capture`,
    `memory.delete_document`, `memory.import_chat_export`,
    `memory.list_chat_conversations`, and `memory.delete_chat_conversation`.
@@ -520,7 +521,9 @@ manifest):
 | `hlm.transport` | `local-json` by default; select MCP only when explicitly enabled and permitted by policy |
 | `hlm.memoryScope` | `project` |
 | `hlm.capture.enabled` | `false` |
-| `hlm.capture.categories.*` | All sensitive categories `false` |
+| `hlm.capture.editor.enabled` | `true` for explicit user-approved editor captures |
+| `hlm.capture.workspace.enabled` | `false` |
+| `hlm.capture.debugger.enabled` | `false` |
 | `hlm.search.topK` | `5`, with a hard maximum |
 | `hlm.search.resultMode` | `mixed` where graph is available, otherwise `chunks` |
 | `hlm.search.maxCharacters` | Bounded default |
@@ -568,7 +571,7 @@ real-bridge integration test that is skipped when `.venv/bin/agent-mem` is absen
 | 1 Shell and bridge | Done: supervised bridge client, status command, scope display, database permission warning |
 | 2 Search tool | Done: `hlm_memory_search` (read-only, natural query mode, provenance, untrusted-data framing) |
 | 3 Capture and consent | Done for selection capture, typed notes, `hlm_memory_remember`, Tier 2 export import, list and delete; finer per-category switches arrive with Phase 4 |
-| 4 Snapshots | Not started |
+| 4 Snapshots | Implemented: bounded editor/workspace commands and opt-in debugger lifecycle metadata |
 | 5 Memory Explorer | Not started |
 | 6 Hardening | Not started |
 | 7 Tier 3 readers | Deferred; settings reserved |
